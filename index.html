@@ -1,1 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Vyeta Swap Live</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Premium Apple-style UI adjustments */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background-color: #F5F5F7;
+            -webkit-tap-highlight-color: transparent;
+        }
+        .glass {
+            background: rgba(255, 255, 255, 0.7);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.5);
+        }
+        .smooth-transition {
+            transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1);
+        }
+        /* Hide scrollbar for clean look */
+        ::-webkit-scrollbar { display: none; }
+    </style>
+</head>
+<body class="text-gray-900 antialiased overflow-x-hidden pb-20">
+
+    <nav class="fixed top-0 w-full glass z-50 px-6 py-4 flex justify-between items-center shadow-sm">
+        <h1 class="text-2xl font-bold tracking-tight">Vyeta</h1>
+        <div id="nav-actions" class="hidden text-sm font-medium">
+            <button onclick="loadFeed()" class="mr-4 text-gray-500 hover:text-black">Feed</button>
+            <button onclick="loadMyOffers()" class="text-blue-600">My Swaps</button>
+        </div>
+    </nav>
+
+    <main id="app-container" class="mt-24 px-4 max-w-lg mx-auto">
+        <div id="auth-view" class="glass rounded-[24px] p-8 shadow-lg mt-10">
+            <h2 class="text-3xl font-semibold mb-2">Welcome</h2>
+            <p class="text-gray-500 mb-8">Sign in to start trading.</p>
+            <input type="email" id="email-input" placeholder="Email Address" class="w-full bg-white/50 border border-gray-200 rounded-xl px-4 py-3 mb-4 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all">
+            <button onclick="login()" class="w-full bg-black text-white font-medium rounded-xl px-4 py-3 shadow-md active:scale-95 transition-transform">Continue</button>
+        </div>
+
+        <div id="feed-view" class="hidden grid grid-cols-1 gap-6">
+            </div>
+
+        <div id="offer-view" class="hidden">
+            </div>
+    </main>
+
+    <script>
+        // --- CONFIGURATION ---
+        const API_URL = "YOUR_GOOGLE_APPS_SCRIPT_WEB_APP_URL_HERE"; 
+        
+        // --- STATE MANAGEMENT ---
+        const state = {
+            user: JSON.parse(localStorage.getItem('vyeta_user')) || null,
+            items: [],
+            offers: []
+        };
+
+        // --- API ENGINE ---
+        async function api(action, payload = {}) {
+            payload.action = action;
+            try {
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    mode: 'no-cors', // Because of GAS limits, we use no-cors POST, but since we need data back, we must use a workaround.
+                    // IMPORTANT: GAS allows cross-origin POST if Content-Type is text/plain.
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' }, 
+                    body: JSON.stringify(payload)
+                });
+                const data = await response.json();
+                if(data.success) return data.data;
+                else throw new Error(data.error);
+            } catch (err) {
+                console.error("API Error:", err);
+                alert("Network error or CORS issue. Ensure API URL is correct and deployed as 'Anyone'.");
+            }
+        }
+
+        // --- ROUTING & INIT ---
+        window.onload = async () => {
+            if (state.user) {
+                document.getElementById('nav-actions').classList.remove('hidden');
+                loadFeed();
+            } else {
+                showView('auth-view');
+            }
+        };
+
+        function showView(viewId) {
+            ['auth-view', 'feed-view', 'offer-view'].forEach(id => {
+                document.getElementById(id).classList.add('hidden');
+            });
+            document.getElementById(viewId).classList.remove('hidden');
+            window.scrollTo(0,0);
+        }
+
+        // --- AUTH ---
+        async function login() {
+            const email = document.getElementById('email-input').value;
+            if(!email) return alert("Enter email");
+            
+            const btn = event.target;
+            btn.innerText = "Loading...";
+            
+            const user = await api('login', { email });
+            if(user) {
+                state.user = user;
+                localStorage.setItem('vyeta_user', JSON.stringify(user));
+                document.getElementById('nav-actions').classList.remove('hidden');
+                loadFeed();
+            }
+            btn.innerText = "Continue";
+        }
+
+        // --- HOME FEED ---
+        async function loadFeed() {
+            showView('feed-view');
+            const feed = document.getElementById('feed-view');
+            feed.innerHTML = '<div class="text-center text-gray-500 py-10">Fetching live inventory...</div>';
+            
+            state.items = await api('getItems');
+            feed.innerHTML = '';
+
+            state.items.forEach(item => {
+                if(item.owner_id === state.user.user_id) return; // Don't show own items
+
+                const card = document.createElement('div');
+                card.className = "bg-white rounded-[24px] shadow-sm overflow-hidden border border-gray-100 smooth-transition active:scale-[0.98]";
+                card.innerHTML = `
+                    <div class="h-64 bg-gray-100 relative">
+                        <img src="${item.image_urls}" class="w-full h-full object-cover" alt="${item.title}">
+                        <div class="absolute top-4 right-4 glass px-3 py-1 rounded-full text-xs font-semibold text-gray-800">
+                            $${item.estimated_value}
+                        </div>
+                    </div>
+                    <div class="p-5">
+                        <p class="text-xs text-blue-500 font-semibold mb-1 uppercase tracking-wider">${item.category}</p>
+                        <h3 class="text-xl font-bold mb-2">${item.title}</h3>
+                        <p class="text-gray-500 text-sm mb-4 line-clamp-2">${item.description}</p>
+                        
+                        <div class="flex gap-2 mb-4">
+                            ${item.swap_preferences.split(',').map(tag => `<span class="bg-gray-100 text-gray-600 text-xs px-2 py-1 rounded-md">${tag}</span>`).join('')}
+                        </div>
+
+                        <button onclick="openOfferFlow('${item.item_id}')" class="w-full bg-blue-600 text-white font-medium rounded-xl px-4 py-3 shadow-md hover:bg-blue-700 transition-colors">
+                            Make Structured Offer
+                        </button>
+                    </div>
+                `;
+                feed.appendChild(card);
+            });
+        }
+
+        // --- OFFER ENGINE (LIVE NEGOTIATION) ---
+        function openOfferFlow(target_item_id) {
+            const targetItem = state.items.find(i => i.item_id === target_item_id);
+            showView('offer-view');
+            const view = document.getElementById('offer-view');
+            
+            view.innerHTML = `
+                <div class="glass rounded-[24px] p-6 shadow-sm mb-6">
+                    <h3 class="text-lg font-bold mb-1">Trading for:</h3>
+                    <div class="flex items-center gap-4 mt-4">
+                        <img src="${targetItem.image_urls}" class="w-16 h-16 rounded-xl object-cover">
+                        <div>
+                            <p class="font-semibold">${targetItem.title}</p>
+                            <p class="text-gray-500 text-sm">Value: $${targetItem.estimated_value}</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white rounded-[24px] p-6 shadow-sm border border-gray-100">
+                    <h3 class="text-lg font-bold mb-4">Draft Your Offer</h3>
+                    
+                    <label class="block text-sm text-gray-500 mb-2">Item to Swap (Optional)</label>
+                    <select id="offer-item-select" class="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 mb-4 focus:outline-none focus:ring-2 focus:ring-blue-500">
+                        <option value="">Cash Only</option>
+                        <option value="item_1">My 2018 Toyota Vitz</option> </select>
+
+                    <label class="block text-sm text-gray-500 mb-2">Cash Top-up ($)</label>
+                    <input type="number" id="offer-cash" placeholder="e.g. 500" class="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 mb-6 focus:outline-none focus:ring-2 focus:ring-blue-500">
+
+                    <button onclick="submitOffer('${target_item_id}', '${targetItem.owner_id}')" class="w-full bg-black text-white font-medium rounded-xl px-4 py-3 shadow-md active:scale-95 transition-transform">
+                        Send Official Offer
+                    </button>
+                </div>
+            `;
+        }
+
+        async function submitOffer(target_item_id, receiver_id) {
+            const offered_item_id = document.getElementById('offer-item-select').value;
+            const cash = document.getElementById('offer-cash').value || 0;
+            const btn = event.target;
+            btn.innerText = "Sending...";
+
+            const offerData = {
+                item_id: target_item_id,
+                sender_user_id: state.user.user_id,
+                receiver_user_id: receiver_id,
+                offered_item_id: offered_item_id,
+                cash_topup: cash
+            };
+
+            await api('createOffer', { offerData });
+            alert("Offer sent successfully! The negotiation has begun.");
+            loadMyOffers();
+        }
+
+        async function loadMyOffers() {
+            showView('feed-view');
+            const feed = document.getElementById('feed-view');
+            feed.innerHTML = '<div class="text-center text-gray-500 py-10">Loading your active trades...</div>';
+            
+            const offers = await api('getOffers', { user_id: state.user.user_id });
+            feed.innerHTML = `<h2 class="text-2xl font-bold mb-4 px-2">Active Negotiations</h2>`;
+            
+            if(offers.length === 0) {
+                feed.innerHTML += `<p class="text-gray-500 px-2">You have no active offers right now.</p>`;
+                return;
+            }
+
+            offers.forEach(offer => {
+                const isReceiver = offer.receiver_user_id === state.user.user_id;
+                
+                let statusColor = "bg-yellow-100 text-yellow-800";
+                if(offer.status === 'accepted') statusColor = "bg-green-100 text-green-800";
+                if(offer.status === 'rejected') statusColor = "bg-red-100 text-red-800";
+
+                const card = document.createElement('div');
+                card.className = "bg-white rounded-[24px] p-6 shadow-sm border border-gray-100 mb-4";
+                card.innerHTML = `
+                    <div class="flex justify-between items-center mb-4">
+                        <span class="text-xs font-bold uppercase tracking-wider text-gray-400">Offer #${offer.offer_id.substring(4, 10)}</span>
+                        <span class="text-xs font-semibold px-2 py-1 rounded-md ${statusColor}">${offer.status.toUpperCase()}</span>
+                    </div>
+                    
+                    <div class="bg-gray-50 p-4 rounded-xl mb-4 border border-gray-100">
+                        <p class="text-sm font-medium">Proposed Trade:</p>
+                        <ul class="text-sm text-gray-600 mt-2 space-y-1">
+                            <li>• Target Item: ${offer.item_id}</li>
+                            ${offer.offered_item_id ? `<li>• Offered Item: ${offer.offered_item_id}</li>` : ''}
+                            ${offer.cash_topup > 0 ? `<li>• Cash Top-up: <b>$${offer.cash_topup}</b></li>` : ''}
+                        </ul>
+                    </div>
+
+                    ${offer.status === 'pending' && isReceiver ? `
+                        <div class="flex gap-2">
+                            <button onclick="updateStatus('${offer.offer_id}', 'accepted')" class="flex-1 bg-black text-white font-medium rounded-xl py-2 active:scale-95 transition-transform">Accept</button>
+                            <button onclick="updateStatus('${offer.offer_id}', 'rejected')" class="flex-1 bg-gray-200 text-gray-800 font-medium rounded-xl py-2 active:scale-95 transition-transform">Decline</button>
+                        </div>
+                    ` : ''}
+                `;
+                feed.appendChild(card);
+            });
+        }
+
+        async function updateStatus(offer_id, newStatus) {
+            await api('updateOfferStatus', { offer_id, status: newStatus });
+            loadMyOffers();
+        }
+    </script>
+</body>
+</html>
 
